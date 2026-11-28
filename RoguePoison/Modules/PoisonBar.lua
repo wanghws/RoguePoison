@@ -7,8 +7,8 @@ ns:RegisterModule("poisonBar", M)
 local MAIN_HAND = INVSLOT_MAINHAND or 16
 local OFF_HAND  = INVSLOT_OFFHAND or 17
 local HANDS = {
-    { slot = MAIN_HAND, label = "TIP_MAIN_HAND", click = "TIP_LEFT_CLICK",  binding = "ApplyMain" },
-    { slot = OFF_HAND,  label = "TIP_OFF_HAND",  click = "TIP_RIGHT_CLICK", binding = "ApplyOff" },
+    { slot = MAIN_HAND, label = "TIP_MAIN_HAND", spoken = "TTS_MAIN_HAND", click = "TIP_LEFT_CLICK",  binding = "ApplyMain" },
+    { slot = OFF_HAND,  label = "TIP_OFF_HAND",  spoken = "TTS_OFF_HAND",  click = "TIP_RIGHT_CLICK", binding = "ApplyOff" },
 }
 local ENCHANT_SLOT = {
     [MAIN_HAND] = Enum.WeaponSlot.MainHand,
@@ -179,8 +179,7 @@ local function SmallFontSize(db)
 end
 
 local function ApplyFont(fontString, size)
-    local path = NumberFontNormal:GetFont()
-    fontString:SetFont(path, size, "OUTLINE")
+    fontString:SetFont(ns:FontPath(ns.db.profile.font), size, "OUTLINE")
 end
 
 local function SlotStatus(slot, kind)
@@ -356,9 +355,16 @@ local function CreateFrames()
     container.hint:SetPoint("BOTTOM", container, "TOP", 0, 3)
     container.hint:SetTextColor(0.9, 0.9, 0.9)
 
-    container.timer = container:CreateFontString(nil, "OVERLAY")
+    container.timer = CreateFrame("Frame", nil, container)
+    container.timer:SetSize(1, 1)
     container.timer:SetPoint("TOP", container, "BOTTOM", 0, -3)
-    container.timer:SetTextColor(1, 0.82, 0)
+    container.timer.hands = {}
+    for _, hand in ipairs(HANDS) do
+        local text = container.timer:CreateFontString(nil, "OVERLAY")
+        text:SetJustifyH("CENTER")
+        text:SetTextColor(1, 0.82, 0)
+        container.timer.hands[hand.slot] = text
+    end
 
     for i, reagent in ipairs(REAGENTS) do
         local icon = CreateFrame("Frame", addonName .. reagent.name, container)
@@ -432,7 +438,7 @@ function M:Scan()
 end
 
 local function DetectExpiry(db)
-    local expired = false
+    local expired = {}
     for _, hand in ipairs(HANDS) do
         local slot, state = hand.slot, slotStates[hand.slot]
         if not state then
@@ -440,16 +446,19 @@ local function DetectExpiry(db)
         elseif not state.unknown then
             local prev = lastKnown[slot]
             if prev and prev.itemID == state.itemID then
-                for kind in pairs(prev.kinds) do
-                    if state.takes[kind] and not state.enchants[kind] then expired = true end
+                for _, kind in ipairs(KINDS) do
+                    local typeKey = prev.kinds[kind]
+                    if typeKey and state.takes[kind] and not state.enchants[kind] then
+                        expired[#expired + 1] = ns:ExpiryText(L[hand.spoken], L["POISON_" .. typeKey])
+                    end
                 end
             end
             local kinds = {}
-            for kind in pairs(state.enchants) do kinds[kind] = true end
+            for kind, enchant in pairs(state.enchants) do kinds[kind] = enchant.type.key end
             lastKnown[slot] = { itemID = state.itemID, kinds = kinds }
         end
     end
-    if expired and db.enabled and db.expireSound then PlaySound(SOUNDKIT.RAID_WARNING) end
+    if #expired > 0 and db.enabled and db.expireSound then ns:PlayAlert(table.concat(expired, ", ")) end
 end
 
 local function RememberPoisons()
@@ -616,7 +625,7 @@ function M:OnReadyCheck()
     local db = ns.db.profile
     if not (db.enabled and db.readyCheck) then return end
     self:OnTick()
-    local parts = {}
+    local parts, spoken = {}, {}
     for _, hand in ipairs(HANDS) do
         local state = KnownState(hand.slot)
         local statuses = {}
@@ -625,29 +634,46 @@ function M:OnReadyCheck()
                 statuses[#statuses + 1] = SlotStatus(hand.slot, kind)
             end
         end
-        if #statuses > 0 then parts[#parts + 1] = L[hand.label] .. " " .. table.concat(statuses, " / ") end
+        if #statuses > 0 then
+            local status = table.concat(statuses, " / ")
+            parts[#parts + 1] = L[hand.label] .. " " .. status
+            spoken[#spoken + 1] = L[hand.spoken] .. " " .. status
+        end
     end
     if #parts == 0 then return end
     local text = L["READY_CHECK_WARN"]:format(table.concat(parts, "  "))
     RaidWarningUtil.AddMessage(text, ChatTypeInfo.RAID_WARNING)
-    PlaySound(SOUNDKIT.RAID_WARNING)
+    ns:PlayAlert(L["READY_CHECK_WARN"]:format(table.concat(spoken, ", ")))
     ns:Print(text)
 end
 
 function M:UpdateTimer()
     self:UpdateBroker()
     local db = ns.db.profile
-    ApplyFont(container.timer, SmallFontSize(db))
-    if not db.locked or IsResting() then
-        container.timer:SetText("")
-        return
+    local size = SmallFontSize(db)
+    local suppressed = not db.locked or IsResting()
+    local shown = {}
+    for _, hand in ipairs(HANDS) do
+        local text = container.timer.hands[hand.slot]
+        ApplyFont(text, size)
+        local ms = not suppressed and SlotExpiringMs(hand.slot, db)
+        if ms then
+            text:SetText(L[hand.label] .. "\n" .. FormatTime(ms))
+            shown[#shown + 1] = text
+        else
+            text:SetText("")
+        end
     end
-    local parts = {}
-    local mhMs = SlotExpiringMs(MAIN_HAND, db)
-    if mhMs then parts[#parts + 1] = L["TIP_MAIN_HAND"] .. " " .. FormatTime(mhMs) end
-    local ohMs = SlotExpiringMs(OFF_HAND, db)
-    if ohMs then parts[#parts + 1] = L["TIP_OFF_HAND"] .. " " .. FormatTime(ohMs) end
-    container.timer:SetText(table.concat(parts, "  "))
+    for i, text in ipairs(shown) do
+        text:ClearAllPoints()
+        if #shown == 1 then
+            text:SetPoint("TOP", container.timer, "TOP", 0, 0)
+        elseif i == 1 then
+            text:SetPoint("TOPRIGHT", container.timer, "TOP", -size / 2, 0)
+        else
+            text:SetPoint("TOPLEFT", container.timer, "TOP", size / 2, 0)
+        end
+    end
 end
 
 function M:UpdateTexts()

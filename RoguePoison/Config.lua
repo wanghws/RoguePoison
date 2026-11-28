@@ -7,6 +7,7 @@ local defaults = {
         iconSize          = 36,
         spacing           = 4,
         fontSize          = 14,
+        font              = "default",
         anchor            = { point = "TOP", relativePoint = "TOP", x = 0, y = -120 },
         timeThreshold     = 10,
         chargesThreshold  = 10,
@@ -18,6 +19,10 @@ local defaults = {
         blindThreshold    = 10,
         readyCheck        = true,
         expireSound       = true,
+        alertMode         = "sound",
+        alertSound        = "kit:RAID_WARNING",
+        alertChannel      = "SFX",
+        alertText         = "",
         flashRestock      = true,
         flashRestockTo    = 20,
         buyAmount         = { stacks = 1, items = 1 },
@@ -46,9 +51,13 @@ local defaults = {
 
 function ns:InitializeDB()
     self.db = LibStub("AceDB-3.0"):New("RoguePoisonDB", defaults, true)
-    self.db.RegisterCallback(self, "OnProfileChanged", function() self:RefreshAll() end)
-    self.db.RegisterCallback(self, "OnProfileCopied",  function() self:RefreshAll() end)
-    self.db.RegisterCallback(self, "OnProfileReset",   function() self:RefreshAll() end)
+    local function Changed()
+        self:RefreshAll()
+        if self.RefreshOptionsUI then self:RefreshOptionsUI(true) end
+    end
+    self.db.RegisterCallback(self, "OnProfileChanged", Changed)
+    self.db.RegisterCallback(self, "OnProfileCopied",  Changed)
+    self.db.RegisterCallback(self, "OnProfileReset",   Changed)
 end
 
 ns.defaults = defaults

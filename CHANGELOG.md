@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.5.0
+
+- New settings window with a sidebar (or a page inside EllesmereUI when it is installed), with profiles managed in place. Alerts for a wearing-off poison or stone and for ready checks can now play a chosen sound (built-in or LibSharedMedia) on a chosen channel, speak your own text through text-to-speech, or stay silent; the bar font is selectable, and the countdown shows the hand above its time.
+- 全新的设置界面（侧边栏导航，装了 EllesmereUI 时放在它的设置面板里），可直接管理配置文件。毒药 / 石头消失和就位确认的提醒可选音效（内置或 LibSharedMedia）及输出声道、朗读自定义文字（TTS）或静音；图标栏字体可选，倒计时改为手名在上、时间在下。
+
 ## v1.4.0
 
 - New: main-hand / off-hand poison keybinds that reuse each hand's last poison, a ready-check warning and a wear-off sound for missing or expiring poisons and stones, minutes left per hand on data-broker bars, Flash Powder auto-restock to 20 at vendors, a tooltip hint when a higher rank is craftable, and < > arrows on the reagent buy amounts. Weightstones and Consecrated Sharpening Stones are supported, each stone is only offered for weapons it fits (Elemental now works on maces too), rest areas now keep low-stock icons and only drop the re-apply prompts, and English labels use MH / OH.

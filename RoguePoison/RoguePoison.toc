@@ -8,15 +8,13 @@
 ## Author: wanghwplus
 ## Version: 1.5.0
 ## X-License: GPL-2.0-or-later
+## OptionalDeps: LibSharedMedia-3.0, EllesmereUI
 ## SavedVariables: RoguePoisonDB
 ## IconTexture: Interface\AddOns\RoguePoison\Media\icon
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
 Libs\AceDB-3.0\AceDB-3.0.xml
-Libs\AceDBOptions-3.0\AceDBOptions-3.0.xml
-Libs\AceGUI-3.0\AceGUI-3.0.xml
-Libs\AceConfig-3.0\AceConfig-3.0.xml
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 
@@ -30,8 +28,14 @@ Data\Poisons.lua
 Init.lua
 Config.lua
 
+Modules\Media.lua
+Modules\Alert.lua
 Modules\PoisonBar.lua
 Modules\ReagentBuyer.lua
 Modules\Recipes.lua
 
-Options.lua
+Options\Schema.lua
+Options\Widgets.lua
+Options\Panel.lua
+Options\Ellesmere.lua
+Options\Options.lua

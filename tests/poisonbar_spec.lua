@@ -18,7 +18,12 @@ FrameMT.__index = function(t, k)
   if type(k) == "string" and k:find("^%u") then return function() end end
 end
 function FrameMT:Show() secureCheck(self, "Show"); self._shown = true end
-function FrameMT:Hide() secureCheck(self, "Hide"); self._shown = false end
+function FrameMT:Hide()
+  secureCheck(self, "Hide")
+  local was = self._shown
+  self._shown = false
+  if was and self._scripts.OnHide then self._scripts.OnHide(self) end
+end
 function FrameMT:SetShown(v) if v then self:Show() else self:Hide() end end
 function FrameMT:IsShown() return self._shown end
 function FrameMT:SetAttribute(k, v) secureCheck(self, "SetAttribute"); self._attr[k] = v end
@@ -26,6 +31,17 @@ function FrameMT:GetAttribute(k) return self._attr[k] end
 function FrameMT:SetPoint(...) secureCheck(self, "SetPoint"); self._point = {...} end
 function FrameMT:ClearAllPoints() secureCheck(self, "ClearAllPoints") end
 function FrameMT:SetSize(w, h) secureCheck(self, "SetSize"); self._w, self._h = w, h end
+function FrameMT:SetWidth(w) self._w = w end
+function FrameMT:SetHeight(h) self._h = h end
+function FrameMT:GetName() return rawget(self, "_name") end
+function FrameMT:GetWidth() return self._w or 0 end
+function FrameMT:GetHeight() return self._h or 0 end
+function FrameMT:SetScrollChild(c) self._scrollChild = c end
+function FrameMT:GetScrollChild() return self._scrollChild end
+function FrameMT:SetVerticalScroll(v) self._scroll = v end
+function FrameMT:GetVerticalScroll() return self._scroll or 0 end
+function FrameMT:SetValue(v) self._value = v end
+function FrameMT:GetValue() return self._value end
 function FrameMT:GetPoint() local p = self._point or {}; return p[1], p[2], p[3], p[4], p[5] end
 function FrameMT:RegisterEvent(e) self._events[e] = true; eventFrames[self] = true end
 function FrameMT:UnregisterAllEvents() self._events = {} end
@@ -34,6 +50,11 @@ function FrameMT:GetFrameLevel() return 1 end
 function FrameMT:SetText(t) self._text = t end
 function FrameMT:GetText() return self._text end
 function FrameMT:GetFont() return "Fonts\\ARIALN.TTF", 12, "" end
+function FrameMT:SetAlpha(a)
+  assert(type(a) == "number" and a >= 0 and a <= 1, "SetAlpha out of range: " .. tostring(a))
+  self._alpha = a
+end
+function FrameMT:SetFont(path, size) self._font, self._fontSize = path, size end
 function FrameMT:SetTexture(t) self._tex = t end
 function FrameMT:SetDesaturated(d) self._desat = d end
 function FrameMT:SetTextColor(r,g,b) self._color = {r,g,b} end
@@ -84,12 +105,14 @@ function CreateFrame(_, name, parent, template)
     f._scripts.OnTextChanged = function(self) self:SetValue(tonumber(self._text) or 0) end
   end
   frames[#frames+1] = f
+  rawset(f, "_name", name)
   if name then _G[name] = f end
   return f
 end
 
 UIParent = newObj()
 NumberFontNormal = newObj()
+STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 GameTooltip = newObj()
 local tipLines = {}
 local tipOwner
@@ -122,19 +145,12 @@ local function visible(f)
   end
   return true
 end
-local optionsWidgets = {}
-local function aceWidget()
-  local w = { _cb = {} }
-  optionsWidgets[#optionsWidgets+1] = w
-  return setmetatable(w, { __index = function(_, k)
-    if k == "SetCallback" then return function(self, n, fn) self._cb[n] = fn end end
-    if k == "Hide" then return function(self) self._hidden = true; if self._cb.OnClose then self._cb.OnClose(self) end end end
-    if k == "SelectTab" then return function(self, g) self.localstatus = { selected = g } end end
-    if k == "status" or k == "localstatus" then return nil end
-    return function() end
-  end })
-end
-local FakeAceGUI = { Create = function() return aceWidget() end, Release = function() end }
+UISpecialFrames = {}
+tinsert = table.insert
+function strtrim(v) return (v:gsub("^%s+", ""):gsub("%s+$", "")) end
+StaticPopupDialogs = {}
+local popups = {}
+function StaticPopup_Show(name, text) popups[#popups+1] = { name = name, text = text } end
 function UnitClass() return "Rogue", "ROGUE" end
 function IsPlayerSpell(id) return knownSpells[id] == true end
 local resting = false
@@ -169,7 +185,23 @@ SlashCmdList = {}
 Settings = { RegisterCanvasLayoutCategory = function() return {} end, RegisterAddOnCategory = function() end }
 local sounds, warnings = {}, {}
 SOUNDKIT = { RAID_WARNING = 8959 }
-function PlaySound(id) sounds[#sounds+1] = id end
+local lastChannel
+function PlaySound(id, channel) sounds[#sounds+1] = id; lastChannel = channel end
+function PlaySoundFile(file, channel) sounds[#sounds+1] = file; lastChannel = channel end
+local spoken = {}
+local ttsVoices = { { voiceID = 3, name = "Voice A" }, { voiceID = 7, name = "Voice B" } }
+C_VoiceChat = {
+  GetTtsVoices = function() return ttsVoices end,
+  SpeakText = function(voiceID, text, rate, volume) spoken[#spoken+1] = { voice = voiceID, text = text, rate = rate, volume = volume } end,
+}
+C_TTSSettings = { GetSpeechRate = function() return 2 end, GetSpeechVolume = function() return 80 end }
+local FakeLSM = {
+  List = function(_, kind) return kind == "font" and { "Expressive" } or { "None", "Bell" } end,
+  Fetch = function(_, kind, name)
+    if kind == "sound" and name == "Bell" then return "Sound\\bell.ogg" end
+    if kind == "font" and name == "Expressive" then return "Fonts\\expressive.ttf" end
+  end,
+}
 ChatTypeInfo = { RAID_WARNING = {} }
 RaidWarningUtil = { AddMessage = function(text) warnings[#warnings+1] = text end }
 local lastPrint
@@ -182,15 +214,41 @@ end
 
 local libs = {}
 LibStub = setmetatable({ NewLibrary = function() end }, { __call = function(_, name)
-  if name == "AceGUI-3.0" then
-    return FakeAceGUI
+  if name == "LibSharedMedia-3.0" then
+    return FakeLSM
   elseif name == "LibDataBroker-1.1" then
     return { NewDataObject = function(_, _, obj) return obj end }
   elseif name == "AceDB-3.0" then
     return { New = function(_, _, defaults)
       local function copy(t) local r = {} for k, v in pairs(t) do r[k] = type(v) == "table" and copy(v) or v end return r end
-      local db = copy(defaults)
-      db.RegisterCallback = function() end
+      local callbacks = {}
+      local profiles = { Default = copy(defaults.profile) }
+      local current = "Default"
+      local db = { char = copy(defaults.char), global = copy(defaults.global), profile = profiles.Default }
+      local function fireCb(e) if callbacks[e] then callbacks[e]() end end
+      db.RegisterCallback = function(_, e, fn) callbacks[e] = fn end
+      function db:GetCurrentProfile() return current end
+      function db:GetProfiles()
+        local list = {}
+        for name in pairs(profiles) do list[#list+1] = name end
+        return list
+      end
+      function db:SetProfile(name)
+        profiles[name] = profiles[name] or copy(defaults.profile)
+        current, self.profile = name, profiles[name]
+        fireCb("OnProfileChanged")
+      end
+      function db:CopyProfile(name)
+        profiles[current] = copy(profiles[name])
+        self.profile = profiles[current]
+        fireCb("OnProfileCopied")
+      end
+      function db:DeleteProfile(name) profiles[name] = nil end
+      function db:ResetProfile()
+        profiles[current] = copy(defaults.profile)
+        self.profile = profiles[current]
+        fireCb("OnProfileReset")
+      end
       return db
     end }
   end
@@ -203,7 +261,8 @@ local function load(rel)
   chunk("RoguePoison", ns)
 end
 for _, f in ipairs({ "Locales/Locales.lua", "Locales/enUS.lua", "Locales/zhCN.lua", "Locales/zhTW.lua", "Data/Poisons.lua",
-  "Init.lua", "Config.lua", "Modules/PoisonBar.lua", "Modules/ReagentBuyer.lua", "Modules/Recipes.lua", "Options.lua" }) do load(f) end
+  "Init.lua", "Config.lua", "Modules/Media.lua", "Modules/Alert.lua", "Modules/PoisonBar.lua", "Modules/ReagentBuyer.lua", "Modules/Recipes.lua",
+  "Options/Schema.lua", "Options/Widgets.lua", "Options/Panel.lua", "Options/Ellesmere.lua", "Options/Options.lua" }) do load(f) end
 
 local function fire(event, ...)
   for f in pairs(eventFrames) do
@@ -221,6 +280,14 @@ fire("PLAYER_LOGIN")
 check(ns.active, "active for rogue")
 fire("PLAYER_ENTERING_WORLD")
 bar = _G.RoguePoisonBar
+local function timerText()
+  local parts = {}
+  for _, slot in ipairs({ 16, 17 }) do
+    local t = bar.timer.hands[slot]._text
+    if t and t ~= "" then parts[#parts + 1] = t end
+  end
+  return table.concat(parts, "  ")
+end
 local flash = _G.RoguePoisonFlashPowder
 local blind = _G.RoguePoisonBlindingPowder
 
@@ -255,7 +322,7 @@ check(flash.low._text == "数量不足", "low label under flash powder")
 check(flash.count._text == 2 and flash.count._color[2] == 0.3, "flash powder shows owned count in red")
 check(flash._point[4] == 120, "flash powder icon after the poison buttons")
 check(bar.hint._text == "左键主手,右键副手", "click hint above the icons")
-check(bar.timer._text == "", "no countdown when weapons have no poison")
+check(timerText() == "", "no countdown when weapons have no poison")
 check(not blind._shown, "no blinding powder icon before Blind is learned")
 
 enchants[16].poison = P(30 * 60000, 50)
@@ -294,7 +361,7 @@ check(not bar._shown, "hidden when flash and blinding powder stocked")
 enchants[16].poison, enchants[17].poison = nil, nil
 fire("WEAPON_ENCHANT_CHANGED")
 check(bar._shown and shownItems() == "8928,8985", "poisons shown when weapons only have stones: " .. shownItems())
-check(bar.timer._text == "", "no countdown for missing poison")
+check(timerText() == "", "no countdown for missing poison")
 enchants[16].poison = P(30 * 60000, 50)
 enchants[17].poison = P(25 * 60000, 40)
 fire("WEAPON_ENCHANT_CHANGED")
@@ -302,10 +369,10 @@ check(not bar._shown, "hidden when both weapons have poison and stone")
 enchants[16].stone = S(3 * 60000 + 30 * 1000)
 tick()
 check(bar._shown and shownItems() == "12404", "expiring stone offers only the stone: " .. shownItems())
-check(bar.timer._text == "主手 3:30", "countdown follows the expiring stone: " .. tostring(bar.timer._text))
+check(timerText() == "主手\n3:30", "countdown follows the expiring stone: " .. tostring(timerText()))
 ns.db.profile.poisons.sharpening = false
 ns:RefreshAll()
-check(not bar._shown and bar.timer._text == "", "untracked stone neither shown nor counted down")
+check(not bar._shown and timerText() == "", "untracked stone neither shown nor counted down")
 ns.db.profile.poisons.sharpening = true
 enchants[16].stone = S(30 * 60000)
 ns:RefreshAll()
@@ -352,25 +419,27 @@ fire("WEAPON_ENCHANT_CHANGED")
 
 enchants[16].poison = P(4 * 60000 + 59 * 1000, 50)
 tick()
-check(bar._shown and bar.timer._text == "主手 4:59", "countdown shows main hand 4:59: " .. tostring(bar.timer._text))
+check(bar._shown and timerText() == "主手\n4:59", "countdown shows main hand 4:59: " .. tostring(timerText()))
 check(bar.timer._point[5] == -3, "countdown right below bar when no low-stock label")
 enchants[16].poison = P(4 * 60000 + 58 * 1000, 50)
 tick()
-check(bar.timer._text == "主手 4:58", "countdown ticks down while needsPoison stays true: " .. tostring(bar.timer._text))
+check(timerText() == "主手\n4:58", "countdown ticks down while needsPoison stays true: " .. tostring(timerText()))
 enchants[17].poison = P(3 * 60000 + 12 * 1000, 40)
 tick()
-check(bar.timer._text == "主手 4:58  副手 3:12", "countdown lists both expiring hands: " .. tostring(bar.timer._text))
+check(timerText() == "主手\n4:58  副手\n3:12", "countdown lists both expiring hands: " .. tostring(timerText()))
+check(bar.timer.hands[16]._point[1] == "TOPRIGHT" and bar.timer.hands[17]._point[1] == "TOPLEFT", "two countdown columns side by side under the bar")
 enchants[16].poison = P(30 * 60000, 50)
 fire("WEAPON_ENCHANT_CHANGED")
-check(bar.timer._text == "副手 3:12", "re-poisoned main hand leaves off hand countdown: " .. tostring(bar.timer._text))
+check(timerText() == "副手\n3:12", "re-poisoned main hand leaves off hand countdown: " .. tostring(timerText()))
+check(bar.timer.hands[17]._point[1] == "TOP" and bar.timer.hands[17]._point[4] == 0, "single countdown centered under the bar")
 enchants[17].poison = P(25 * 60000, 40)
 tick()
-check(not bar._shown and bar.timer._text == "", "countdown clears when weapons poisoned")
+check(not bar._shown and timerText() == "", "countdown clears when weapons poisoned")
 
 enchants[17].poison = P(25 * 60000, 8)
 tick()
 check(bar._shown and shownItems() == "8928,8985", "only poisons shown when off hand charges < 10: " .. shownItems())
-check(bar.timer._text == "", "no countdown when triggered only by low charges")
+check(timerText() == "", "no countdown when triggered only by low charges")
 
 enchants[17].poison = { hasEnchant = true, enchantType = 2, enchantID = 603, timeLeft = 25 * 60000, charges = 0 }
 tick()
@@ -406,7 +475,7 @@ check(not visible(bar), "bar hidden by combat driver")
 setCombat(false)
 fire("PLAYER_REGEN_ENABLED")
 check(bar._shown and visible(bar), "bar shown after combat when main hand < 10m")
-check(bar.timer._text == "主手 9:00", "countdown active after combat: " .. tostring(bar.timer._text))
+check(timerText() == "主手\n9:00", "countdown active after combat: " .. tostring(timerText()))
 check(bar.timer._point[5] < -3, "countdown shifts below low-stock label when low item shown")
 local instant = buttonFor(8928)
 check(instant ~= nil and instant.count._text == 0 and instant.icon._desat, "instant VI at 0 stays as grey icon (remembered)")
@@ -426,7 +495,7 @@ for _, f in ipairs(poisonButtons()) do
   lowOnly[#lowOnly + 1] = f.itemID
 end
 check(bar._shown and #lowOnly > 0 and shownItems() ~= beforeRest, "rest area drops the re-apply icons: " .. beforeRest .. " -> " .. shownItems())
-check(bar.timer._text == "", "no countdown in a rest area")
+check(timerText() == "", "no countdown in a rest area")
 local savedBags = {}
 for id, n in pairs(bags) do savedBags[id] = n end
 for id in pairs(bags) do bags[id] = 50 end
@@ -454,18 +523,121 @@ ns.db.profile.locked = false
 ns:RefreshAll()
 check(bar._shown, "unlocked shows bar")
 check(bar.hint._text == "", "no click hint while unlocked")
-check(bar.timer._text == "", "no countdown while unlocked")
+check(timerText() == "", "no countdown while unlocked")
 check(flash._shown and blind._shown, "unlocked previews flash and blinding powder icons")
-ns:OpenOptions("checks")
-check(ns._optionsFrame ~= nil, "options open")
+local Native = ns.NativePanel
+local firstOptionsFrame = #frames + 1
+for _, key in ipairs({ "general", "poisons", "profiles", "checks" }) do
+  ns:OpenOptions(key)
+  check(Native:IsShown() and Native:Current() == key, "options open on " .. key)
+end
+for i = firstOptionsFrame, #frames do
+  local f = frames[i]
+  for _, script in ipairs({ "OnEnter", "OnLeave" }) do
+    if f._scripts[script] then f._scripts[script](f) end
+    if f._hooks and f._hooks[script] then f._hooks[script](f) end
+  end
+end
+check(true, "hovering every settings widget runs without errors")
 setCombat(true)
 fire("PLAYER_REGEN_DISABLED")
-check(ns._optionsFrame == nil, "options closed in combat")
+check(not Native:IsShown(), "options closed in combat")
 ns:OpenOptions()
-check(ns._optionsFrame == nil, "options cannot open in combat")
+check(not Native:IsShown(), "options cannot open in combat")
 setCombat(false)
 fire("PLAYER_REGEN_ENABLED")
-check(ns._optionsFrame ~= nil and ns._optionsTab.localstatus.selected == "checks", "options reopen on same tab after combat")
+check(Native:IsShown() and Native:Current() == "checks", "options reopen on same page after combat")
+local function findControl(label)
+  for _, page in ipairs(ns:OptionPages()) do
+    for _, section in ipairs(page.sections) do
+      for _, c in ipairs(section.controls) do
+        if c.label == label then return c end
+      end
+    end
+  end
+end
+ns:ApplyOption(findControl("OPT_ICON_SIZE"), 40)
+check(ns.db.profile.iconSize == 40, "slider option writes the profile")
+ns.db.profile.alertMode = "none"
+check(findControl("OPT_ALERT_SOUND").disabled() and findControl("BUTTON_TEST").disabled(), "alert controls disabled when silent")
+ns.db.profile.alertMode = "tts"
+check(findControl("OPT_ALERT_SOUND").disabled() and not findControl("OPT_TTS_TEXT").disabled() and not findControl("BUTTON_TEST").disabled(),
+  "tts mode enables the text and its test, not the sound")
+ns.db.profile.alertMode = "sound"
+check(findControl("BUTTON_TEST").disabled(), "spoken text test disabled in sound mode")
+local copyCtl, deleteCtl = findControl("PROFILE_COPY"), findControl("PROFILE_DELETE")
+check(copyCtl.disabled(), "copy disabled with a single profile")
+ns:ApplyOption(findControl("PROFILE_NEW"), "  Raid  ")
+check(ns.db:GetCurrentProfile() == "Raid" and ns.db.profile.iconSize == 36, "new profile created with defaults and selected")
+ns:ApplyOption(copyCtl, "Default")
+check(ns.db.profile.iconSize == 40, "copy pulls settings from the other profile")
+local _, profileOrder = copyCtl.choices()
+check(#profileOrder == 1 and profileOrder[1] == "Default", "copy list excludes the current profile")
+wipe(popups)
+ns:ApplyOption(deleteCtl, "Default")
+check(popups[1] and popups[1].text:find("Default", 1, true) and StaticPopupDialogs.ROGUEPOISON_CONFIRM, "delete asks first")
+StaticPopupDialogs.ROGUEPOISON_CONFIRM.OnAccept()
+local _, remaining = findControl("PROFILE_CURRENT").choices()
+check(#remaining == 1 and remaining[1] == "Raid", "profile deleted after confirm")
+ns.db.profile.iconSize = 50
+findControl("PROFILE_RESET").onClick()
+StaticPopupDialogs.ROGUEPOISON_CONFIRM.OnAccept()
+check(ns.db.profile.iconSize == 36, "reset restores defaults")
+ns:ApplyOption(findControl("PROFILE_CURRENT"), "Default")
+ns.db.profile.locked = false
+
+local euiCalls, euiSpec, euiOpened, euiRefresh = {}, nil, nil, nil
+local function euiWidget(kind)
+  return function(_, parent, ...)
+    euiCalls[#euiCalls+1] = { kind = kind, args = { ... } }
+    return newObj(), 50
+  end
+end
+EllesmereUI = {
+  RegisterPlugin = function(id, spec) euiSpec = spec; return id == "RoguePoison" end,
+  IsPluginRegistered = function() return euiSpec ~= nil end,
+  OpenPlugin = function(id, module, page) euiOpened = { id, module, page }; return true end,
+  GetPluginModuleKey = function(id, module) return "plugin:" .. id .. ":" .. module end,
+  GetActiveModule = function() return "plugin:RoguePoison:Settings" end,
+  RefreshPage = function(_, force) euiRefresh = force == true end,
+  BuildNoteRow = function(_, y) euiCalls[#euiCalls+1] = { kind = "note" }; return y - 34 end,
+  Widgets = { SectionHeader = euiWidget("header"), DualRow = euiWidget("row") },
+}
+check(ns.EllesmerePanel:Register() and euiSpec.modules[1].pages[2] == ns.L["TAB_CHECKS"], "registers with EllesmereUI")
+ns:OpenOptions("checks")
+check(euiOpened and euiOpened[3] == ns.L["TAB_CHECKS"], "options open in EllesmereUI when available")
+local height = euiSpec.modules[1].buildPage(ns.L["TAB_CHECKS"], newObj(), -10)
+local firstRow
+for _, call in ipairs(euiCalls) do if call.kind == "row" then firstRow = firstRow or call end end
+check(height > 10 and firstRow.args[2].type == "slider" and firstRow.args[3].type == "slider", "checks page built as dual rows")
+local alertText
+for _, call in ipairs(euiCalls) do
+  if call.kind == "row" and call.args[2].type == "input" and not call.args[3] then alertText = call.args[2] end
+end
+check(alertText and alertText.text == ns.L["OPT_TTS_TEXT"], "wide input gets its own row")
+local testRow
+for _, call in ipairs(euiCalls) do
+  if call.kind == "row" and call.args[2].type == "button" then testRow = call end
+end
+check(testRow and testRow.args[2].text == ns.L["BUTTON_TEST"] and testRow.args[3] == nil, "spoken text test button spans the whole row")
+ns.db.profile.alertMode = "sound"
+check(alertText.disabled(), "EllesmereUI rows carry the disabled state")
+firstRow.args[2].setValue(15)
+check(ns.db.profile.timeThreshold == 15 and euiRefresh == false, "EllesmereUI change saved and page refreshed in place")
+wipe(euiCalls)
+euiSpec.modules[1].buildPage(ns.L["TAB_PROFILES"], newObj(), -10)
+local current = euiCalls[2].args[2]
+wipe(euiCalls)
+euiSpec.modules[1].buildPage(ns.L["TAB_POISONS"], newObj(), -10)
+local lastPoisonRow
+for _, call in ipairs(euiCalls) do if call.kind == "row" then lastPoisonRow = call end end
+check(lastPoisonRow.args[2].text == ns.L["POISON_consecrated"] and lastPoisonRow.args[3].type == "spacer", "lone EllesmereUI row keeps half width")
+check(current.type == "dropdown" and current.values._noLoc and current.values.Default == "Default", "profile names not localized by EllesmereUI")
+euiSpec.modules[1].onModuleLeave()
+check(ns.db.profile.locked == true, "leaving the EllesmereUI module locks the bar")
+EllesmereUI = nil
+ns.db.profile.timeThreshold = 10
+ns.db.profile.locked = false
 check(ns.db.profile.locked == false, "unlock state restored after combat")
 local L = ns.L
 check(ns.db.global.locale == "auto" and L["WARN_LOW_STOCK"] == "数量不足", "auto follows zhCN client")
@@ -477,7 +649,7 @@ check(moverLabel._text == "Drag to move", "mover label relocalized")
 ns.db.profile.locked = true
 ns:RefreshAll()
 check(bar.hint._text == "Left: MH", "click hint relocalized")
-check(bar.timer._text == "MH 9:00", "countdown relocalized: " .. tostring(bar.timer._text))
+check(timerText() == "MH\n9:00", "countdown relocalized: " .. tostring(timerText()))
 ns.db.profile.locked = false
 ns:RefreshAll()
 for _, fn in ipairs(deferred) do fn() end
@@ -808,6 +980,69 @@ fire("WEAPON_ENCHANT_CHANGED")
 wipe(warnings); wipe(sounds)
 fire("READY_CHECK", "Leader", 30)
 check(warnings[1] == "Ready check: MH 4:00  50 charges" and #sounds == 1, "ready check warns about the expiring hand: " .. tostring(warnings[1]))
+local soundValues, soundOrder = ns:AlertSoundChoices()
+check(soundOrder[1] == "kit:RAID_WARNING" and soundOrder[#soundOrder] == "lsm:Bell" and not soundValues["lsm:None"],
+  "sound list has built-in sounds then shared media, without None: " .. table.concat(soundOrder, ","))
+ns.db.profile.alertMode = "tts"
+wipe(warnings); wipe(sounds); wipe(spoken)
+fire("READY_CHECK", "Leader", 30)
+check(#sounds == 0 and spoken[1] and spoken[1].text == "Ready check: Main hand 4:00  50 charges" and spoken[1].voice == 3
+  and spoken[1].rate == 2 and spoken[1].volume == 80, "ready check speaks with full hand names: " .. tostring(spoken[1] and spoken[1].text))
+ns.db.profile.ttsVoice = 7
+wipe(spoken)
+enchants[16].poison = nil
+fire("WEAPON_ENCHANT_CHANGED")
+check(spoken[1] and spoken[1].text == "Main hand Instant Poison wore off" and spoken[1].voice == 7, "expiry speaks the default text: " .. tostring(spoken[1] and spoken[1].text))
+ns.db.profile.alertText = "{hand}: {kind} gone %1"
+wipe(spoken)
+enchants[16].poison = P(4 * 60000, 50)
+fire("WEAPON_ENCHANT_CHANGED")
+enchants[16].poison, enchants[17].stone = nil, nil
+fire("WEAPON_ENCHANT_CHANGED")
+check(spoken[1] and spoken[1].text == "Main hand: Instant Poison gone %1, Off hand: Elemental Sharpening Stone gone %1" and #spoken == 1,
+  "custom text, both hands in one line: " .. tostring(spoken[1] and spoken[1].text))
+ns.db.profile.ttsVoice = 99
+wipe(spoken)
+ns:TestAlert()
+check(spoken[1] and spoken[1].voice == 3, "unknown voice falls back to the first one")
+local savedVoices = ttsVoices
+ttsVoices = {}
+wipe(sounds); wipe(spoken)
+ns:TestAlert()
+check(#spoken == 0 and sounds[1] == 8959, "no TTS voice falls back to the chosen sound")
+ttsVoices = savedVoices
+ns.db.profile.alertMode, ns.db.profile.alertSound = "sound", "lsm:Bell"
+wipe(sounds)
+ns:TestAlert()
+check(sounds[1] == "Sound\\bell.ogg" and lastChannel == "SFX", "shared media sound plays its file on the chosen channel")
+ns.db.profile.alertChannel = "Master"
+ns:TestAlert()
+check(lastChannel == "Master", "output channel follows the setting")
+ns.db.profile.alertChannel = "SFX"
+local _, fontOrder = ns:FontChoices()
+check(table.concat(fontOrder, ",") == "default,kit:STANDARD_TEXT_FONT,lsm:Expressive", "font list: default, client fonts, shared media: " .. table.concat(fontOrder, ","))
+check(bar.timer.hands[16]._font == "Fonts\\ARIALN.TTF", "default font is the number font")
+ns.db.profile.font = "lsm:Expressive"
+ns:RefreshAll()
+check(bar.timer.hands[16]._font == "Fonts\\expressive.ttf" and bar.hint._font == "Fonts\\expressive.ttf", "chosen font applied to bar texts")
+ns.db.profile.font = "kit:STANDARD_TEXT_FONT"
+ns:RefreshAll()
+check(bar.hint._font == "Fonts\\FRIZQT__.TTF", "client font applied")
+ns.db.profile.font = "lsm:Gone"
+ns:RefreshAll()
+check(bar.hint._font == "Fonts\\ARIALN.TTF", "missing font falls back to default")
+ns.db.profile.font = "default"
+ns.db.profile.alertSound = "lsm:Gone"
+wipe(sounds)
+ns:TestAlert()
+check(sounds[1] == 8959, "missing shared media sound falls back to raid warning")
+ns.db.profile.alertMode = "none"
+wipe(sounds); wipe(spoken)
+ns:TestAlert()
+check(#sounds == 0 and #spoken == 0, "silent mode plays nothing")
+ns.db.profile.alertMode, ns.db.profile.alertSound, ns.db.profile.alertText, ns.db.profile.ttsVoice = "sound", "kit:RAID_WARNING", "", nil
+enchants[16].poison, enchants[17].stone = P(4 * 60000, 50), S(30 * 60000)
+fire("WEAPON_ENCHANT_CHANGED")
 check(ns._broker.text == "MH |cffff4d4d4m|r  OH 30m", "broker shows minutes per hand: " .. ns._broker.text)
 local brokerLines = {}
 ns._broker.OnTooltipShow({ AddLine = function(_, t) brokerLines[#brokerLines+1] = t end,
